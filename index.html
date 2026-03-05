@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Runner 3D</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&display=swap');
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background-color: #050011; 
+            font-family: 'Orbitron', sans-serif; 
+            user-select: none; 
+        }
+        #game-container { 
+            position: absolute; 
+            top: 0; left: 0; 
+            width: 100%; height: 100%; 
+        }
+        #ui-layer { 
+            position: absolute; 
+            top: 0; left: 0; 
+            width: 100%; height: 100%; 
+            pointer-events: none; 
+            display: flex; 
+            flex-direction: column; 
+            justify-content: space-between; 
+            z-index: 10; 
+        }
+        #score-container { 
+            text-align: right; 
+            padding: 30px; 
+            font-size: 32px; 
+            color: #0ffff0; 
+            text-shadow: 0 0 10px #0ffff0, 0 0 20px #0ffff0; 
+            font-weight: 900; 
+        }
+        .overlay { 
+            position: absolute; 
+            top: 0; left: 0; 
+            width: 100%; height: 100%; 
+            background: rgba(5, 0, 17, 0.85); 
+            display: flex; 
+            flex-direction: column; 
+            align-items: center; 
+            justify-content: center; 
+            pointer-events: auto; 
+            z-index: 20; 
+            backdrop-filter: blur(5px); 
+        }
+        .hidden { display: none !important; }
+        h1 { 
+            color: #ff00ff; 
+            text-shadow: 0 0 10px #ff00ff, 0 0 20px #ff00ff, 0 0 40px #ff00ff; 
+            font-size: 64px; 
+            margin-bottom: 10px; 
+            text-align: center; 
+            line-height: 1.1; 
+            margin-top: 0; 
+        }
+        h2 { 
+            color: #fff; 
+            margin-bottom: 50px; 
+            font-size: 28px; 
+            font-weight: 500; 
+            text-shadow: 0 0 10px #fff; 
+        }
+        button { 
+            background: rgba(0, 255, 255, 0.1); 
+            border: 3px solid #0ffff0; 
+            color: #0ffff0; 
+            padding: 20px 60px; 
+            font-size: 28px; 
+            cursor: pointer; 
+            text-transform: uppercase; 
+            letter-spacing: 4px; 
+            box-shadow: 0 0 15px rgba(0,255,255,0.5) inset, 0 0 15px rgba(0,255,255,0.5); 
+            transition: all 0.3s ease; 
+            font-family: 'Orbitron', sans-serif; 
+            font-weight: 700; 
+            border-radius: 5px; 
+        }
+        button:hover { 
+            background: #0ffff0; 
+            color: #050011; 
+            box-shadow: 0 0 30px #0ffff0 inset, 0 0 30px #0ffff0; 
+            transform: scale(1.05); 
+        }
+        .instructions { 
+            color: #aaa; 
+            margin-top: 40px; 
+            font-size: 18px; 
+            letter-spacing: 1px; 
+        }
+        .key { 
+            display: inline-block; 
+            padding: 5px 10px; 
+            background: #222; 
+            border: 1px solid #555; 
+            border-radius: 4px; 
+            color: #fff; 
+            font-family: monospace; 
+        }
+    </style>
+    <!-- Three.js CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+    <div id="game-container"></div>
+    <div id="ui-layer">
+        <div id="score-container">SCORE: <span id="score">0</span></div>
+    </div>
+    <div id="start-screen" class="overlay">
+        <h1>NEON<br>RUNNER 3D</h1>
+        <h2>A Cyberpunk Infinite Dash</h2>
+        <button id="start-btn">Start Game</button>
+        <div class="instructions">Press <span class="key">SPACE</span> or <span class="key">LEFT-CLICK</span> to Jump over Spikes and Gaps</div>
+    </div>
+    <div id="game-over-screen" class="overlay hidden">
+        <h1 style="color: #ff0044; text-shadow: 0 0 10px #ff0044, 0 0 30px #ff0044;">SYSTEM FAILURE</h1>
+        <h2>FINAL SCORE: <span id="final-score">0</span></h2>
+        <button id="restart-btn" style="border-color: #ff0044; color: #ff0044; background: rgba(255,0,68,0.1); box-shadow: 0 0 15px rgba(255,0,68,0.5) inset, 0 0 15px rgba(255,0,68,0.5);">Restart</button>
+    </div>
+
+    <script>
+        // Game variables
+        let scene, camera, renderer;
+        let trackGroup;
+        let activeSegments = [];
+        const SEGMENT_LENGTH = 10;
+        const SEGMENT_COUNT = 40; // Total 400 units deep
+
+        let playerCube;
+        let playerBox = new THREE.Box3();
+        let spikeBox = new THREE.Box3();
+
+        let gameActive = false;
+        let score = 0;
+        let timeElapsed = 0;
+        let lastTime = performance.now();
+
+        // Physics variables
+        let velocityY = 0;
+        const GRAVITY = -45;
+        const JUMP_FORCE = 18;
+        let isGrounded = true;
+        let currentSpeed = 30;
+        let obstacleCooldown = 0;
+
+        // Visual Materials
+        const playerMat = new THREE.MeshStandardMaterial({
+            color: 0x00ffff,
+            emissive: 0x00ffff,
+            emissiveIntensity: 0.8,
+            roughness: 0.2,
+            metalness: 0.8
+        });
+
+        const trackMat = new THREE.MeshStandardMaterial({
+            color: 0xff00ff,
+            emissive: 0xaa00aa,
+            emissiveIntensity: 0.5,
+            wireframe: true
+        });
+
+        const solidMat = new THREE.MeshStandardMaterial({
+            color: 0x0a0a1a,
+            roughness: 0.9,
+            metalness: 0.1
+        });
+
+        const spikeMat = new THREE.MeshStandardMaterial({
+            color: 0xffff00,
+            emissive: 0xff4400,
+            emissiveIntensity: 0.8,
+            roughness: 0.1
+        });
+
+        const spikeGeo = new THREE.ConeGeometry(0.6, 2, 8); // rad 0.6, height 2
+
+        function initThree() {
+            const container = document.getElementById('game-container');
+            
+            // Core Scene setup
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x050011);
+            scene.fog = new THREE.FogExp2(0x050011, 0.012);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 300);
+            camera.position.set(0, 4, 8); // Third-person perspective (behind and slightly above)
+            camera.lookAt(0, 0, -20); // Looking down the track
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            container.appendChild(renderer.domElement);
+
+            // Lighting for Cyberpunk feel
+            const ambientLight = new THREE.AmbientLight(0x222244, 2);
+            scene.add(ambientLight);
+
+            const dirLight = new THREE.DirectionalLight(0x00ffff, 1.5);
+            dirLight.position.set(5, 10, 5);
+            scene.add(dirLight);
+            
+            const purpleLight = new THREE.DirectionalLight(0xff00ff, 1);
+            purpleLight.position.set(-5, 5, -10);
+            scene.add(purpleLight);
+
+            // Setup Player Cube
+            const playerGeo = new THREE.BoxGeometry(1, 1, 1);
+            const coreMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+            const coreCube = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.9), coreMat);
+            
+            playerCube = new THREE.Mesh(playerGeo, playerMat);
+            playerCube.add(coreCube);
+            playerCube.position.set(0, 0.5, 0); // Ground is Y=0, player height is 1
+            scene.add(playerCube);
+
+            // Track Pool
+            trackGroup = new THREE.Group();
+            scene.add(trackGroup);
+
+            let lastZ = 20; // Starting slightly behind camera
+            for (let i = 0; i < SEGMENT_COUNT; i++) {
+                const group = new THREE.Group();
+                
+                // Track top grid surface
+                const grid = new THREE.Mesh(new THREE.BoxGeometry(12, 0.1, SEGMENT_LENGTH), trackMat);
+                grid.position.y = -0.05;
+                
+                // Track deep base block
+                const base = new THREE.Mesh(new THREE.BoxGeometry(12, 2, SEGMENT_LENGTH), solidMat);
+                base.position.y = -1.1; 
+                
+                group.add(grid);
+                group.add(base);
+
+                // Obstacle Spike
+                const spike = new THREE.Mesh(spikeGeo, spikeMat);
+                spike.position.y = 1; // Base at 0, height 2 -> center is 1
+                spike.visible = false;
+                group.add(spike);
+
+                group.position.z = lastZ;
+                group.userData = { 
+                    isGap: false, 
+                    hasSpike: false, 
+                    spikeRef: spike, 
+                    gridRef: grid, 
+                    baseRef: base 
+                };
+                
+                // Ensure initial path segments are clear
+                if (lastZ > -50) {
+                    makeSafe(group);
+                } else {
+                    setupSegment(group);
+                }
+
+                trackGroup.add(group);
+                activeSegments.push(group);
+                lastZ -= SEGMENT_LENGTH;
+            }
+
+            window.addEventListener('resize', onWindowResize);
+            requestAnimationFrame(animate);
+        }
+
+        // Clear segment utility
+        function makeSafe(group) {
+            group.userData.isGap = false;
+            group.userData.hasSpike = false;
+            group.userData.spikeRef.visible = false;
+            group.userData.gridRef.visible = true;
+            group.userData.baseRef.visible = true;
+        }
+
+        // Setup random obstacles / gaps based on difficulty
+        function setupSegment(group) {
+            makeSafe(group);
+
+            if (obstacleCooldown > 0) {
+                obstacleCooldown--;
+            } else {
+                let rand = Math.random();
+                let gapChance = Math.min(0.2, 0.1 + (currentSpeed - 30) * 0.005);
+                let spikeChance = Math.min(0.4, 0.2 + (currentSpeed - 30) * 0.01);
+                
+                // Gap (10 units empty space)
+                if (rand < gapChance) {
+                    group.userData.isGap = true;
+                    group.userData.gridRef.visible = false;
+                    group.userData.baseRef.visible = false;
+                    obstacleCooldown = 2; // At least 2 solid blocks after gap
+                } 
+                // Spike obstacle
+                else if (rand < gapChance + spikeChance) {
+                    group.userData.hasSpike = true;
+                    group.userData.spikeRef.visible = true;
+                    obstacleCooldown = 1; // At least 1 clear block after spike
+                }
+            }
+        }
+
+        function jump() {
+            if (!gameActive) return;
+            if (isGrounded) {
+                velocityY = JUMP_FORCE;
+                isGrounded = false;
+            }
+        }
+
+        function gameOver() {
+            gameActive = false;
+            document.getElementById('game-over-screen').classList.remove('hidden');
+            document.getElementById('final-score').innerText = Math.floor(score);
+            
+            // Cyberpunk failure visual tint (Red screen death)
+            playerCube.children[0].material.color.setHex(0xff0000);
+            playerMat.emissive.setHex(0xff0000);
+        }
+
+        function resetGame() {
+            gameActive = true;
+            score = 0;
+            timeElapsed = 0;
+            currentSpeed = 30;
+            velocityY = 0;
+            isGrounded = true;
+            obstacleCooldown = 3;
+
+            playerCube.position.set(0, 0.5, 0);
+            playerCube.rotation.set(0, 0, 0);
+            playerMat.emissive.setHex(0x00ffff);
+            playerCube.children[0].material.color.setHex(0x000000);
+
+            // Reset segmented tracks
+            let lastZ = 20;
+            for (let group of activeSegments) {
+                group.position.z = lastZ;
+                if (lastZ > -50) {
+                    makeSafe(group);
+                } else {
+                    setupSegment(group);
+                }
+                lastZ -= SEGMENT_LENGTH;
+            }
+
+            // Hide UI panels
+            document.getElementById('start-screen').classList.add('hidden');
+            document.getElementById('game-over-screen').classList.add('hidden');
+            lastTime = performance.now();
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // Action Inputs
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                e.preventDefault(); // Stop default scroll
+                jump();
+            }
+        });
+        window.addEventListener('mousedown', (e) => {
+            if (e.target.tagName !== 'BUTTON') {
+                jump();
+            }
+        });
+
+        document.getElementById('start-btn').addEventListener('click', resetGame);
+        document.getElementById('restart-btn').addEventListener('click', resetGame);
+
+        // Core Game Loop
+        function animate(time) {
+            requestAnimationFrame(animate);
+            
+            let delta = (time - lastTime) / 1000;
+            if (isNaN(delta) || delta > 0.1) delta = 0.016; // Guard against crazy deltas
+            lastTime = time;
+
+            if (!gameActive && renderer) {
+                // Chill animation while waiting on menu
+                playerCube.position.y = 0.5 + Math.sin(time / 500) * 0.2;
+                playerCube.rotation.y += 0.01;
+                playerCube.rotation.z += 0.005;
+                renderer.render(scene, camera);
+                return;
+            }
+
+            timeElapsed += delta;
+            score += currentSpeed * delta;
+            document.getElementById('score').innerText = Math.floor(score);
+
+            // Progressive infinite speed bump (every 10 seconds logic applied smoothly)
+            currentSpeed = 30 + Math.floor(timeElapsed / 10) * 5;
+
+            // Shift tracks to generate forwards movement
+            let minZ = 20;
+            for (let segment of activeSegments) {
+                segment.position.z += currentSpeed * delta;
+                if (segment.position.z < minZ) {
+                    minZ = segment.position.z;
+                }
+            }
+
+            // Recycle off-screen tracks to the front forming an infinite path
+            for (let segment of activeSegments) {
+                if (segment.position.z > 20) { // Passed Camera
+                    segment.position.z = minZ - SEGMENT_LENGTH;
+                    setupSegment(segment);
+                    minZ -= SEGMENT_LENGTH;
+                }
+            }
+
+            // Simple Physics Frame processing 
+            velocityY += GRAVITY * delta;
+            playerCube.position.y += velocityY * delta;
+            playerBox.setFromObject(playerCube);
+
+            let overBlock = false;
+            for (let segment of activeSegments) {
+                // Ignore remote blocks
+                if (segment.position.z > 15 || segment.position.z < -15) continue;
+
+                if (!segment.userData.isGap) {
+                    let sMinZ = segment.position.z - (SEGMENT_LENGTH / 2);
+                    let sMaxZ = segment.position.z + (SEGMENT_LENGTH / 2);
+                    // Checking Z overlap (player width mapped against segment length boundary)
+                    if (0.5 >= sMinZ && -0.5 <= sMaxZ) {
+                        overBlock = true;
+                    }
+                }
+                
+                // Intersection logic for 3D Cones (Spikes)
+                if (segment.userData.hasSpike) {
+                    spikeBox.setFromObject(segment.userData.spikeRef);
+                    spikeBox.expandByScalar(-0.2); // Provide a slightly generous margin (lenient hitbox)
+                    if (playerBox.intersectsBox(spikeBox)) {
+                        gameOver();
+                    }
+                }
+            }
+
+            if (overBlock) {
+                let bottomY = playerCube.position.y - 0.5;
+                if (bottomY <= 0.2 && velocityY <= 0) { 
+                    // Verify if player wasn't plunging inside a block
+                    if (playerCube.position.y > 0) {
+                        playerCube.position.y = 0.5; // Snap cleanly to surface level
+                        velocityY = 0;
+                        isGrounded = true;
+                    } else if (playerCube.position.y < -0.2) { 
+                        // Face-planted / Wall crash scenario
+                        gameOver();
+                    }
+                }
+            } else {
+                isGrounded = false; // Player entered free-fall into gap
+            }
+
+            if (playerCube.position.y < -5) { // Deep fall triggered gap failure
+                gameOver();
+            }
+            
+            // Cube Air Aesthetics
+            if (!isGrounded) {
+                playerCube.rotation.x -= 10 * delta;
+            } else {
+                // Smooth snap back flat when resting
+                playerCube.rotation.x = THREE.MathUtils.lerp(
+                    playerCube.rotation.x, 
+                    Math.round(playerCube.rotation.x / (Math.PI/2)) * (Math.PI/2), 
+                    15 * delta
+                );
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // Boot system visually
+        initThree();
+    </script>
+</body>
+</html>
